@@ -1,106 +1,54 @@
 # API Reference
 
-## Case Conversion Functions
+All four functions are declared in `include/arm_string_ops.h` with C linkage. None of them allocate memory or need a NUL-terminated string: they work on `len` bytes starting at `str`.
 
-### `neon_to_upper(char* str, size_t len)`
-Converts ASCII characters to uppercase in-place.
+## Case conversion
 
-**Parameters:**
-- `str`: Pointer to null-terminated string (will be modified)  
-- `len`: Length of string in bytes
+### `void neon_to_upper(char *str, size_t len)`
 
-**Behavior:**
-- Only ASCII characters (a-z) are converted to uppercase
-- Non-ASCII bytes remain unchanged
-- Uses SIMD acceleration for strings >16 bytes
-- Handles unaligned memory access automatically
+Converts `a`-`z` to `A`-`Z` in place. Every other byte is left unchanged, including UTF-8 multibyte sequences, so `"café"` becomes `"CAFé"`.
 
-**Example:**
+Returns immediately when `len` is 0 or `str` is NULL.
+
 ```c
 char text[] = "hello world";
-neon_to_upper(text, strlen(text));
-// text is now "HELLO WORLD"
+neon_to_upper(text, strlen(text));   /* "HELLO WORLD" */
 ```
 
----
+### `void neon_to_lower(char *str, size_t len)`
 
-### `neon_to_lower(char* str, size_t len)` 
-Converts ASCII characters to lowercase in-place.
+Converts `A`-`Z` to `a`-`z` in place, with the same rules as `neon_to_upper`.
 
-**Parameters:**
-- `str`: Pointer to null-terminated string (will be modified)
-- `len`: Length of string in bytes  
-
-**Behavior:**
-- Only ASCII characters (A-Z) are converted to lowercase
-- Non-ASCII bytes remain unchanged
-- Uses SIMD acceleration for strings >16 bytes
-- Handles unaligned memory access automatically
-
-**Example:**
 ```c
 char text[] = "HELLO WORLD";
-neon_to_lower(text, strlen(text));
-// text is now "hello world"
+neon_to_lower(text, strlen(text));   /* "hello world" */
 ```
 
----
+### How the case functions process a buffer
 
-## UTF-8 Functions
+1. Convert one byte at a time until `str` reaches a 16-byte boundary.
+2. Convert 16 bytes per iteration with NEON while at least 16 bytes remain.
+3. Convert the remaining tail one byte at a time.
 
-### `neon_utf8_validate(const char* str, size_t len)`
-Validates UTF-8 encoding using SIMD acceleration.
+Any alignment works. A buffer shorter than 16 bytes, or one that never reaches a 16-byte boundary before its end, is handled entirely by the byte loop.
 
-**Parameters:**
-- `str`: Pointer to string to validate
-- `len`: Length of string in bytes
+## UTF-8 functions (placeholders)
 
-**Returns:**
-- `1` if string contains valid UTF-8
-- `0` if invalid UTF-8 sequences found
+Both UTF-8 functions are unfinished. The assembly in `src/utf8_ops.S` loads the buffer but does not inspect it ("No actual validation" in the source comments). Do not rely on either function for non-ASCII input.
 
-**Behavior:**
-- Fast ASCII path for strings with only ASCII characters
-- Detects invalid start bytes, continuation bytes, and incomplete sequences
-- Uses SIMD for initial ASCII detection
+### `int neon_utf8_validate(const char *str, size_t len)`
 
-**Example:**
-```c
-const char* text = "Hello 世界";
-if (neon_utf8_validate(text, strlen(text))) {
-    printf("Valid UTF-8\n");
-}
-```
+Intended to return 1 for valid UTF-8 and 0 otherwise. What it does now:
 
----
+- `len` is 0: returns 1, even when `str` is NULL.
+- `str` is NULL and `len` is not 0: returns 0.
+- Anything else: returns 1. Invalid input such as `"\xff\xfe"` is reported as valid.
 
-### `neon_utf8_count_chars(const char* str, size_t len)`
-Counts Unicode characters (not bytes) in UTF-8 string.
+### `size_t neon_utf8_count_chars(const char *str, size_t len)`
 
-**Parameters:**  
-- `str`: Pointer to UTF-8 string
-- `len`: Length of string in bytes
+Intended to return the number of Unicode code points. What it does now:
 
-**Returns:**
-- Number of Unicode characters (not bytes)
+- `str` is NULL or `len` is 0: returns 0.
+- Anything else: returns `len`.
 
-**Behavior:**
-- Fast ASCII path counts 1 character per byte
-- For mixed content, counts UTF-8 character start bytes
-- Uses SIMD to process 16 bytes at a time
-
-**Example:**
-```c
-const char* text = "café";  // 4 characters, 5 bytes
-size_t chars = neon_utf8_count_chars(text, strlen(text));
-// chars = 4 (not 5)
-```
-
----
-
-## Performance Notes
-
-- **Alignment**: Functions automatically handle unaligned inputs
-- **SIMD Usage**: Triggered for strings longer than 16 bytes  
-- **Throughput**: ~1GB/s for case conversion, ~800MB/s for UTF-8 operations
-- **Memory**: In-place operations minimize memory allocation
+The result is correct only for pure ASCII. `"café €"` is 9 bytes and 6 characters, and the function returns 9.
