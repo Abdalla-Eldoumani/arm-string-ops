@@ -1,233 +1,91 @@
-# ARMv8 NEON String Operations
+# arm-string-ops
 
-High-performance string processing library using ARMv8 NEON SIMD instructions.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Platform](https://img.shields.io/badge/platform-ARM64-blue.svg)](https://developer.arm.com/architectures/cpu-architecture/a-profile)
+ASCII case conversion for AArch64, written in assembly with NEON SIMD instructions, plus two UTF-8 functions that are not finished yet. It builds as a static and a shared C library.
 
-## Features
-
-**⚡ SIMD-Accelerated Operations**
-- **Case Conversion**: In-place ASCII case conversion (up to 7 GB/s throughput)
-- **UTF-8 Processing**: Ultra-fast validation (up to 42 GB/s throughput) and character counting
-
-**🔧 Production Ready** 
-- Zero external dependencies
-- Memory-safe with bounds checking
-- Cross-platform ARM64 support
-
-## Quick Start
+## API
 
 ```c
 #include "arm_string_ops.h"
 
-char text[] = "Hello World";
-neon_to_upper(text, strlen(text));         // "HELLO WORLD"
-
-size_t chars = neon_utf8_count_chars(text, strlen(text));  // 11
-int valid = neon_utf8_validate(text, strlen(text));        // 1 (true)
+void   neon_to_upper(char *str, size_t len);                 /* in place */
+void   neon_to_lower(char *str, size_t len);                 /* in place */
+int    neon_utf8_validate(const char *str, size_t len);      /* see below */
+size_t neon_utf8_count_chars(const char *str, size_t len);   /* see below */
 ```
 
-## API Reference
+`neon_to_upper` and `neon_to_lower` change only `a`-`z` or `A`-`Z`; every other byte, including UTF-8 multibyte sequences, is left as is. They return early on a NULL pointer or zero length.
 
-| Function | Description | Native ARM Performance | QEMU Performance |
-|----------|-------------|------------------------|------------------|
-| `neon_to_upper(str, len)` | Convert ASCII to uppercase in-place | 4.5-7 GB/s | 0.9-1.2 GB/s |
-| `neon_to_lower(str, len)` | Convert ASCII to lowercase in-place | 4.9-7 GB/s | 0.9-1.2 GB/s |
-| `neon_utf8_validate(str, len)` | Validate UTF-8 encoding | 27-42 GB/s | 2-7 GB/s |
-| `neon_utf8_count_chars(str, len)` | Count Unicode characters | Fast byte counting | Fast byte counting |
+The UTF-8 functions do not do what their names say yet:
 
-See [`docs/API.md`](docs/API.md) for detailed documentation.
+- `neon_utf8_validate` returns 0 for a NULL pointer and 1 for everything else. It reads the buffer but checks nothing, so invalid UTF-8 is reported as valid.
+- `neon_utf8_count_chars` returns the byte length, which equals the character count only for pure ASCII. `"café €"` (9 bytes, 6 characters) returns 9.
 
-## Building
+[docs/API.md](docs/API.md) has more detail on each function.
 
-### Native ARM64 (Raspberry Pi, Apple Silicon, etc.)
+## How it works
+
+The case functions in `src/case_ops.S` convert bytes one at a time until the pointer is 16-byte aligned, then handle 16 bytes per iteration: two `cmge` compares build a mask of the bytes inside the letter range, the mask is ANDed with 32, and the result is subtracted from (upper) or added to (lower) the block. Any tail shorter than 16 bytes is converted one byte at a time. The compares are signed, so bytes of 0x80 and above never match the letter range.
+
+Both files follow AAPCS64 and use ELF directives (`.type`, `.size`), so they assemble for Linux on AArch64 but not for macOS (Mach-O).
+
+## Build
+
+On an AArch64 Linux machine (Raspberry Pi 4 or 5 with a 64-bit OS, Graviton, and so on) with GCC and binutils:
+
 ```bash
-# On native ARM64 hardware
-make clean
-make all      # Build library
-make test     # Run tests
-make benchmark # Run performance tests
+make            # build/libarm_string_ops.a and build/libarm_string_ops.so
+make test       # build and run test/test_harness.c
+make benchmark  # build and run test/benchmark.c
+make install    # copy the libraries and header to /usr/local (uses sudo)
 ```
 
-### Cross-Compilation in WSL (x86_64 → ARM64)
+`make debug` and `make release` build with debug symbols or stripped libraries, and `make check-arch` reports whether `/proc/cpuinfo` lists NEON (`asimd`).
+
+On x86-64 Linux or WSL, cross-compile and run under QEMU user mode:
+
 ```bash
-# Install tools in WSL/Ubuntu
-sudo apt update
 sudo apt install gcc-aarch64-linux-gnu qemu-user libc6-arm64-cross
-
-# Build and test with QEMU
-make -f Makefile.wsl clean
-make -f Makefile.wsl tests
-make -f Makefile.wsl test           # Run functionality tests
-make -f Makefile.wsl qemu-benchmark # Run QEMU-optimized benchmarks
+make -f Makefile.wsl tests            # build the library, tests and benchmarks
+make -f Makefile.wsl test             # run the test harness under qemu-aarch64
+make -f Makefile.wsl qemu-benchmark   # shorter benchmark sized for emulation
 ```
 
-### Platform-Specific Instructions
+`Makefile.wsl` writes its object files next to the sources in `src/`. [WSL_SETUP_GUIDE.md](WSL_SETUP_GUIDE.md) and [docs/BUILDING.md](docs/BUILDING.md) cover setup in more detail.
 
-#### Apple Silicon Mac (M1/M2/M3)
+To link against the library:
+
 ```bash
-# Modify Makefile to use clang
-sed -i '' 's/gcc/clang/g' Makefile
-sed -i '' 's/as/as -arch arm64/g' Makefile
-
-# Build and test
-make clean && make test
+gcc -O2 -Iinclude -o myapp myapp.c -Lbuild -larm_string_ops
 ```
 
-#### Raspberry Pi 4/5 (64-bit OS)
-```bash
-# Install build tools if needed
-sudo apt-get install build-essential
+## Tests and benchmarks
 
-# Build and benchmark
-make clean && make benchmark
-```
+`test/test_harness.c` has 11 checks: case conversion on short, long, empty and mixed ASCII strings, and the UTF-8 functions on ASCII input only. All pass, but because no test uses invalid or multibyte UTF-8, they do not catch the gaps described above.
 
-#### Android (Termux)
-```bash
-# In Termux
-pkg install clang make
-export CC=clang
-make clean && make all
-```
+`test/benchmark.c` times the NEON functions against loops over `toupper` and `tolower` (and the UTF-8 functions on their own). No results are quoted here, because QEMU numbers say nothing about hardware performance and the UTF-8 timings measure a loop that validates nothing. Run `make benchmark` on AArch64 hardware for case-conversion figures.
 
-See [`docs/BUILDING.md`](docs/BUILDING.md) for detailed build instructions.
+## Limitations
 
-## Performance
+- UTF-8 validation and character counting are placeholders (see API).
+- ASCII only: case conversion ignores accented and non-Latin letters.
+- Linux on AArch64 only.
+- `bindings/rust/lib.rs` is a single source file with no `Cargo.toml` or build script, so it cannot be built as a crate as it stands.
 
-### Native ARM64 Results (Real Hardware)
-Benchmarked on ARM64 system:
-
-| Operation | NEON Library | Standard Library | Speedup |
-|-----------|--------------|------------------|---------|
-| Case conversion (1KB) | 4.5-4.9 GB/s | 0.6 GB/s | **7-8x** |
-| Case conversion (1MB) | 5.0-5.1 GB/s | 0.9 GB/s | **5.6x** |
-| UTF-8 validation (1KB) | 27.2 GB/s | 7.7 GB/s | **3.5x** |
-| UTF-8 validation (16KB) | 42.2 GB/s | 12.0 GB/s | **3.5x** |
-| UTF-8 validation (1MB) | 28.9 GB/s | 13.0 GB/s | **2.2x** |
-
-### QEMU Emulation Results (Cross-Platform Testing)
-Benchmarked with QEMU user-mode emulation:
-
-| Operation | NEON Library | Standard Library | Speedup |
-|-----------|--------------|------------------|---------|
-| Case conversion | 0.9-1.2 GB/s | 0.25-0.28 GB/s | **4-5x** |
-| UTF-8 validation (8KB) | 7.3 GB/s | 0.3 GB/s | **25x** |
-| UTF-8 validation (32KB) | 6.5 GB/s | 0.3 GB/s | **22x** |
-
-*Native ARM performance is significantly higher than QEMU emulation results.*
-
-## Technical Details
-
-**SIMD Strategy:**
-- Process up to 64 bytes per cycle using multiple NEON registers
-- Automatic scalar fallback for short strings
-- Unaligned memory handling
-- Optimized for maximum memory bandwidth
-
-**UTF-8 Optimization:**
-- Ultra-fast validation optimized for ASCII-heavy workloads
-- Processes 64 bytes at a time with minimal overhead
-- Achieves near-memory-bandwidth performance
-
-**Compliance:**
-- AAPCS64 calling convention
-- ARMv8 instruction set
-- POSIX-compatible
-
-## Requirements
-
-- ARMv8 CPU with NEON support
-- GNU assembler 
-- GCC or Clang
-
-**Supported Platforms:**
-- Linux ARM64
-- macOS Apple Silicon  
-- Raspberry Pi 4+
-- AWS Graviton
-- Android (ARMv8)
-
-## Testing
-
-### Functionality Testing
-```bash
-# Native ARM
-make tests && build/test_harness
-
-# WSL with QEMU
-make -f Makefile.wsl test
-```
-
-### Performance Benchmarking
-```bash
-# Native ARM - Full benchmark suite
-make benchmark
-
-# QEMU - Optimized for emulation
-make -f Makefile.wsl qemu-benchmark
-```
-
-See [`docs/TESTING.md`](docs/TESTING.md) for comprehensive testing guide.
-
-## Integration Example
-
-```c
-// myapp.c
-#include "arm_string_ops.h"
-#include <stdio.h>
-#include <string.h>
-
-int main() {
-    char buffer[] = "hello world";
-    
-    neon_to_upper(buffer, strlen(buffer));
-    printf("%s\n", buffer);  // HELLO WORLD
-    
-    if (neon_utf8_validate(buffer, strlen(buffer))) {
-        printf("Valid UTF-8 with %zu characters\n", 
-               neon_utf8_count_chars(buffer, strlen(buffer)));
-    }
-    
-    return 0;
-}
-```
-
-Compile:
-```bash
-gcc -O3 -o myapp myapp.c -L./build -larm_string_ops
-```
-
-## Project Structure
+## Layout
 
 ```
-├── include/arm_string_ops.h    # Public API
-├── src/                        # ARMv8 assembly source
-│   ├── case_ops.S             # Case conversion operations
-│   └── utf8_ops.S             # UTF-8 operations
-├── docs/                       # Documentation
-│   ├── API.md                 # API reference
-│   ├── BUILDING.md            # Build instructions
-│   └── TESTING.md             # Testing guide
-├── test/                       # Test suite
-│   ├── test_harness.c         # Functionality tests
-│   ├── benchmark.c            # Full performance benchmarks  
-│   └── qemu_benchmark.c       # QEMU-optimized benchmarks
-├── bindings/                   # Language bindings
-│   └── rust/lib.rs            # Rust FFI bindings
-├── Makefile                    # Native ARM64 build
-├── Makefile.wsl               # WSL cross-compilation
-└── WSL_SETUP_GUIDE.md         # WSL setup instructions
+include/arm_string_ops.h   public header
+src/case_ops.S             neon_to_upper, neon_to_lower
+src/utf8_ops.S             neon_utf8_validate, neon_utf8_count_chars
+test/                      test harness and benchmarks
+bindings/rust/lib.rs       Rust FFI wrapper (unpackaged)
+docs/                      API, build and testing notes
+Makefile                   native AArch64 build
+Makefile.wsl               cross build and QEMU runs
 ```
-
-## Benchmarking Notes
-
-- **Native ARM performance** shows the true capabilities of NEON acceleration
-- **QEMU results** are useful for development and cross-platform validation
-- UTF-8 validation achieves exceptional performance on ASCII-heavy data
-- Performance varies with data size, CPU architecture, and memory subsystem
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+MIT. See [LICENSE](LICENSE).
