@@ -19,7 +19,7 @@ size_t neon_utf8_count_chars(const char *str, size_t len);   /* see below */
 
 The UTF-8 functions do not do what their names say yet:
 
-- `neon_utf8_validate` returns 0 for a NULL pointer and 1 for everything else. It reads the buffer but checks nothing, so invalid UTF-8 is reported as valid.
+- `neon_utf8_validate` returns 0 for a NULL pointer with a nonzero length and 1 for everything else. It reads the buffer but checks nothing, so invalid UTF-8 is reported as valid.
 - `neon_utf8_count_chars` returns the byte length, which equals the character count only for pure ASCII. `"café €"` (9 bytes, 6 characters) returns 9.
 
 [docs/API.md](docs/API.md) has more detail on each function.
