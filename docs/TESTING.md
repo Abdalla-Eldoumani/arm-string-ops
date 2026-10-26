@@ -1,217 +1,54 @@
-# Testing Guide
+# Testing
 
-## Quick Test
+## Running the tests
 
-Create and run a basic functionality test:
-
-```bash
-cat > quick_test.c << 'EOF'
-#include <stdio.h>
-#include <string.h>
-#include "arm_string_ops.h"
-
-int main() {
-    // Test case conversion
-    char text[] = "Hello World!";
-    printf("Original: %s\n", text);
-    
-    neon_to_upper(text, strlen(text));
-    printf("Uppercase: %s\n", text);
-    
-    neon_to_lower(text, strlen(text));
-    printf("Lowercase: %s\n", text);
-    
-    // Test UTF-8 validation
-    const char* utf8_text = "Hello ASCII";
-    int valid = neon_utf8_validate(utf8_text, strlen(utf8_text));
-    size_t count = neon_utf8_count_chars(utf8_text, strlen(utf8_text));
-    
-    printf("UTF-8 valid: %s, chars: %zu\n", 
-           valid ? "Yes" : "No", count);
-    
-    return 0;
-}
-EOF
-
-# Compile and run
-gcc -O3 -I include -o quick_test quick_test.c -L build -larm_string_ops
-./quick_test
-```
-
-**Expected Output:**
-```
-Original: Hello World!
-Uppercase: HELLO WORLD!
-Lowercase: hello world!
-UTF-8 valid: Yes, chars: 11
-```
-
----
-
-## Performance Test
-
-Measure throughput with larger datasets:
+On AArch64 Linux:
 
 ```bash
-cat > perf_test.c << 'EOF'
-#include <stdio.h>
-#include <string.h>
-#include <time.h>
-#include <stdlib.h>
-#include "arm_string_ops.h"
-
-int main() {
-    const size_t size = 1000000;  // 1MB
-    char* buffer = malloc(size);
-    
-    // Fill with test data
-    for (size_t i = 0; i < size-1; i++) {
-        buffer[i] = 'a' + (i % 26);
-    }
-    buffer[size-1] = '\0';
-    
-    // Test case conversion performance
-    clock_t start = clock();
-    for (int i = 0; i < 100; i++) {
-        neon_to_upper(buffer, size-1);
-        neon_to_lower(buffer, size-1);
-    }
-    clock_t end = clock();
-    
-    double seconds = (double)(end - start) / CLOCKS_PER_SEC;
-    double throughput = (size * 200) / (seconds * 1024 * 1024);
-    
-    printf("Case conversion: %.2f MB/s\n", throughput);
-    
-    // Test UTF-8 validation performance
-    start = clock();
-    for (int i = 0; i < 100; i++) {
-        neon_utf8_validate(buffer, size-1);
-    }
-    end = clock();
-    
-    seconds = (double)(end - start) / CLOCKS_PER_SEC;
-    throughput = (size * 100) / (seconds * 1024 * 1024);
-    
-    printf("UTF-8 validation: %.2f MB/s\n", throughput);
-    
-    free(buffer);
-    return 0;
-}
-EOF
-
-gcc -O3 -I include -o perf_test perf_test.c -L build -larm_string_ops
-./perf_test
+make test
 ```
 
----
-
-## Edge Case Tests
-
-Test boundary conditions and edge cases:
+On x86-64 Linux or WSL, under QEMU:
 
 ```bash
-cat > edge_test.c << 'EOF'
-#include <stdio.h>
-#include <string.h>
-#include "arm_string_ops.h"
-
-int main() {
-    // Test empty string
-    char empty[] = "";
-    neon_to_upper(empty, 0);
-    printf("Empty string: OK\n");
-    
-    // Test single character
-    char single[] = "a";
-    neon_to_upper(single, 1);
-    printf("Single char 'a' -> '%s'\n", single);
-    
-    // Test very long string
-    char long_str[1000];
-    memset(long_str, 'x', 999);
-    long_str[999] = '\0';
-    neon_to_upper(long_str, 999);
-    printf("Long string: %c%c%c...\n", 
-           long_str[0], long_str[1], long_str[2]);
-    
-    // Test mixed content
-    char mixed[] = "Hello123!@#";
-    neon_to_upper(mixed, strlen(mixed));
-    printf("Mixed content: %s\n", mixed);
-    
-    // Test UTF-8 edge cases
-    printf("UTF-8 empty: %s\n", 
-           neon_utf8_validate("", 0) ? "Valid" : "Invalid");
-    printf("UTF-8 single: %s\n",
-           neon_utf8_validate("A", 1) ? "Valid" : "Invalid");
-    
-    return 0;
-}
-EOF
-
-gcc -O3 -I include -o edge_test edge_test.c -L build -larm_string_ops
-./edge_test
+make -f Makefile.wsl test
 ```
 
----
+Both build and run `test/test_harness.c`. It exits 0 when every check passes and 1 otherwise.
 
-## Cross-Platform Testing
+## What the harness checks
 
-### WSL/Linux ARM64 Emulation
-```bash
-# Install cross-compilation tools
-sudo apt install gcc-aarch64-linux-gnu qemu-user-static
+There are 11 checks in two groups:
 
-# Build for ARM64
-aarch64-linux-gnu-gcc -static -I include -o test_arm64 quick_test.c -L build -larm_string_ops
+- Case conversion (5): upper and lower on a short mixed string, upper on a 62-byte string so the NEON loop runs, an empty buffer, and ASCII letters in a string with no non-ASCII bytes.
+- UTF-8 (6): `neon_utf8_validate` and `neon_utf8_count_chars` on ASCII strings and on an empty string.
 
-# Run with QEMU
-qemu-aarch64-static test_arm64
+A failed check prints `FAIL` and skips the rest of its group.
+
+The harness never passes invalid or multibyte UTF-8, so it passes even though both UTF-8 functions are placeholders (see [API.md](API.md)). Checks like these fail today and should pass once the functions are written:
+
+```c
+TEST_ASSERT(neon_utf8_validate("\xff\xfe", 2) == 0, "UTF-8 rejects invalid bytes");
+TEST_ASSERT(neon_utf8_count_chars("caf\xc3\xa9", 5) == 4, "UTF-8 counts a 2-byte character once");
 ```
 
-### Native ARM64 (Apple Silicon, Raspberry Pi)
-```bash
-# Build natively
-gcc -O3 -march=armv8-a+simd -I include -o test_native quick_test.c -L build -larm_string_ops
+The case-conversion checks also leave gaps: none passes a buffer that starts off a 16-byte boundary on purpose, and none checks that bytes of 0x80 and above survive unchanged.
 
-# Run directly
-./test_native
-```
+The harness ends by printing case-conversion and UTF-8 timings in MB/s. These are not part of the pass or fail result. Under QEMU they reflect the emulator, and the UTF-8 figure times a loop that checks nothing.
 
----
+## Benchmarks
 
-## Build Verification
+| Command | Program | Notes |
+|---|---|---|
+| `make benchmark` | `test/benchmark.c` | Native AArch64. Compares `neon_to_upper` and `neon_to_lower` with byte loops over `toupper` and `tolower`, and `neon_utf8_validate` with an ASCII-only C loop. |
+| `make -f Makefile.wsl benchmark` | `test/benchmark.c` | Same program under QEMU. Slow. |
+| `make -f Makefile.wsl qemu-benchmark` | `test/qemu_benchmark.c` | Smaller inputs and fewer iterations, sized for emulation. |
 
-Verify the library was built correctly:
-
-```bash
-# Check library contents
-nm build/libarm_string_ops.a | grep neon_
-
-# Should show:
-# T neon_to_upper
-# T neon_to_lower  
-# T neon_utf8_validate
-# T neon_utf8_count_chars
-
-# Check architecture
-file build/libarm_string_ops.a
-# Should show: ARM aarch64 archive
-```
-
----
+Only native runs on AArch64 hardware say anything about performance, and only for case conversion. Treat any UTF-8 timing as meaningless until the functions validate and count.
 
 ## Troubleshooting
 
-**Issue: Segmentation fault**
-- Ensure you're passing valid pointers and lengths
-- Check that strings are properly null-terminated for strlen()
-
-**Issue: Poor performance**  
-- Verify you're using `-O3` optimization flag
-- Ensure strings are long enough to trigger SIMD (>16 bytes)
-
-**Issue: Build errors**
-- Check that you have ARM64 toolchain installed
-- Verify include path points to correct header location
+- `qemu-aarch64: command not found`: install `qemu-user`.
+- `aarch64-linux-gnu-gcc: command not found`: install `gcc-aarch64-linux-gnu`.
+- `Exec format error` when running a test binary: the binary is AArch64. Run it with `qemu-aarch64`, or build natively on AArch64.
+- Assembler errors about `.type` or `.size` on macOS: the sources use ELF directives and do not build for Mach-O.
