@@ -1,242 +1,59 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-#include <sys/time.h>
+// Times each function against the C loop it replaces.
+#define _DEFAULT_SOURCE
 #include <ctype.h>
+#include <stdio.h>
+#include <time.h>
 #include "arm_string_ops.h"
 
-// Timing utilities
-double get_time() {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return tv.tv_sec + tv.tv_usec / 1000000.0;
+enum { MAX_SIZE = 4 << 20, BYTES = 256 << 20 };
+
+static char text[MAX_SIZE];
+static volatile size_t counted; // volatile, or the compiler drops the C loop
+
+static void c_to_upper(char *s, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        s[i] = toupper((unsigned char)s[i]);
 }
 
-// Standard library implementations for comparison
-void std_to_upper(char* str, size_t len) {
-    for (size_t i = 0; i < len; i++) {
-        str[i] = toupper(str[i]);
-    }
+static void c_to_lower(char *s, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        s[i] = tolower((unsigned char)s[i]);
 }
 
-void std_to_lower(char* str, size_t len) {
-    for (size_t i = 0; i < len; i++) {
-        str[i] = tolower(str[i]);
-    }
+static void c_count(char *s, size_t n) {
+    size_t count = 0;
+    for (size_t i = 0; i < n; i++)
+        count += (s[i] & 0xC0) != 0x80;
+    counted = count;
 }
 
-int std_utf8_validate_simple(const char* str, size_t len) {
-    // Simple ASCII-only validation for comparison
-    for (size_t i = 0; i < len; i++) {
-        if ((unsigned char)str[i] > 127) return 0;
-    }
-    return 1;
+static void neon_count(char *s, size_t n) {
+    counted = neon_utf8_count_chars(s, n);
 }
 
-size_t std_utf8_count_simple(const char* str, size_t len) {
-    // Simple byte counting for ASCII
-    return len;
+static double gigabytes_per_second(void (*run)(char *, size_t), size_t size) {
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    for (size_t done = 0; done < BYTES; done += size)
+        run(text, size);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    return BYTES / 1e9 / (b.tv_sec - a.tv_sec + (b.tv_nsec - a.tv_nsec) / 1e9);
 }
 
-// Benchmark framework
-typedef struct {
-    const char* name;
-    void (*setup)(char** data, size_t size);
-    double (*benchmark_neon)(char* data, size_t size, int iterations);
-    double (*benchmark_std)(char* data, size_t size, int iterations);
-} benchmark_t;
+int main(void) {
+    static const struct {
+        const char *name;
+        void (*neon)(char *, size_t), (*c)(char *, size_t);
+    } rows[] = {
+        {"to_upper", neon_to_upper, c_to_upper},
+        {"to_lower", neon_to_lower, c_to_lower},
+        {"count_chars", neon_count, c_count},
+    };
+    for (int i = 0; i < MAX_SIZE; i++)
+        text[i] = "The quick brown fox jumps over the lazy dog. "[i % 45];
 
-// Setup functions for different data types
-void setup_mixed_case(char** data, size_t size) {
-    *data = malloc(size + 1);
-    for (size_t i = 0; i < size; i++) {
-        if (i % 2 == 0) {
-            (*data)[i] = 'A' + (i % 26);
-        } else {
-            (*data)[i] = 'a' + (i % 26);
-        }
-    }
-    (*data)[size] = '\0';
-}
-
-void setup_all_lower(char** data, size_t size) {
-    *data = malloc(size + 1);
-    for (size_t i = 0; i < size; i++) {
-        (*data)[i] = 'a' + (i % 26);
-    }
-    (*data)[size] = '\0';
-}
-
-void setup_all_upper(char** data, size_t size) {
-    *data = malloc(size + 1);
-    for (size_t i = 0; i < size; i++) {
-        (*data)[i] = 'A' + (i % 26);
-    }
-    (*data)[size] = '\0';
-}
-
-void setup_ascii_text(char** data, size_t size) {
-    *data = malloc(size + 1);
-    const char* sample = "The quick brown fox jumps over the lazy dog. ";
-    size_t sample_len = strlen(sample);
-    
-    for (size_t i = 0; i < size; i++) {
-        (*data)[i] = sample[i % sample_len];
-    }
-    (*data)[size] = '\0';
-}
-
-// Case conversion benchmarks
-double benchmark_neon_to_upper(char* data, size_t size, int iterations) {
-    char* work_buffer = malloc(size + 1);
-    double start = get_time();
-    
-    for (int i = 0; i < iterations; i++) {
-        memcpy(work_buffer, data, size + 1);
-        neon_to_upper(work_buffer, size);
-    }
-    
-    double end = get_time();
-    free(work_buffer);
-    return end - start;
-}
-
-double benchmark_std_to_upper(char* data, size_t size, int iterations) {
-    char* work_buffer = malloc(size + 1);
-    double start = get_time();
-    
-    for (int i = 0; i < iterations; i++) {
-        memcpy(work_buffer, data, size + 1);
-        std_to_upper(work_buffer, size);
-    }
-    
-    double end = get_time();
-    free(work_buffer);
-    return end - start;
-}
-
-double benchmark_neon_to_lower(char* data, size_t size, int iterations) {
-    char* work_buffer = malloc(size + 1);
-    double start = get_time();
-    
-    for (int i = 0; i < iterations; i++) {
-        memcpy(work_buffer, data, size + 1);
-        neon_to_lower(work_buffer, size);
-    }
-    
-    double end = get_time();
-    free(work_buffer);
-    return end - start;
-}
-
-double benchmark_std_to_lower(char* data, size_t size, int iterations) {
-    char* work_buffer = malloc(size + 1);
-    double start = get_time();
-    
-    for (int i = 0; i < iterations; i++) {
-        memcpy(work_buffer, data, size + 1);
-        std_to_lower(work_buffer, size);
-    }
-    
-    double end = get_time();
-    free(work_buffer);
-    return end - start;
-}
-
-// UTF-8 validation benchmarks
-double benchmark_neon_utf8_validate(char* data, size_t size, int iterations) {
-    double start = get_time();
-    
-    for (int i = 0; i < iterations; i++) {
-        neon_utf8_validate(data, size);
-    }
-    
-    double end = get_time();
-    return end - start;
-}
-
-double benchmark_std_utf8_validate(char* data, size_t size, int iterations) {
-    double start = get_time();
-    
-    for (int i = 0; i < iterations; i++) {
-        std_utf8_validate_simple(data, size);
-    }
-    
-    double end = get_time();
-    return end - start;
-}
-
-
-// Run a single benchmark
-void run_benchmark(const char* name, 
-                  double (*neon_func)(char*, size_t, int),
-                  double (*std_func)(char*, size_t, int),
-                  char* data, size_t size, int iterations) {
-    
-    printf("\n%s Benchmark (%zu bytes, %d iterations):\n", name, size, iterations);
-    printf("----------------------------------------\n");
-    
-    double neon_time = neon_func(data, size, iterations);
-    double std_time = std_func(data, size, iterations);
-    
-    double neon_throughput = (size * iterations) / (neon_time * 1024 * 1024 * 1024);
-    double std_throughput = (size * iterations) / (std_time * 1024 * 1024 * 1024);
-    double speedup = std_time / neon_time;
-    
-    printf("NEON implementation: %.4f seconds (%.2f GB/s)\n", neon_time, neon_throughput);
-    printf("Standard library:    %.4f seconds (%.2f GB/s)\n", std_time, std_throughput);
-    printf("Speedup: %.2fx\n", speedup);
-    
-    if (speedup > 1.0) {
-        printf("✓ NEON is faster\n");
-    } else if (speedup > 0.9) {
-        printf("≈ Performance is similar\n");
-    } else {
-        printf("✗ Standard library is faster\n");
-    }
-}
-
-int main() {
-    printf("ARM String Operations Library Benchmark\n");
-    printf("======================================\n");
-    
-    const size_t sizes[] = {1024, 16*1024, 256*1024, 1024*1024};
-    const size_t num_sizes = sizeof(sizes) / sizeof(sizes[0]);
-    const int iterations = 1000;
-    
-    for (size_t s = 0; s < num_sizes; s++) {
-        size_t size = sizes[s];
-        printf("\n" "=" "50" "s" "\n", "");
-        printf("Testing with %zu bytes\n", size);
-        printf("" "=" "50" "s" "\n", "");
-        
-        // Case conversion benchmarks
-        char* mixed_data;
-        setup_mixed_case(&mixed_data, size);
-        run_benchmark("Case Conversion (to_upper)", 
-                     benchmark_neon_to_upper, benchmark_std_to_upper,
-                     mixed_data, size, iterations);
-        
-        run_benchmark("Case Conversion (to_lower)", 
-                     benchmark_neon_to_lower, benchmark_std_to_lower,
-                     mixed_data, size, iterations);
-        free(mixed_data);
-        
-        // UTF-8 validation benchmarks
-        char* ascii_data;
-        setup_ascii_text(&ascii_data, size);
-        run_benchmark("UTF-8 Validation", 
-                     benchmark_neon_utf8_validate, benchmark_std_utf8_validate,
-                     ascii_data, size, iterations);
-        
-        free(ascii_data);
-    }
-    
-    printf("\n" "=" "50" "s" "\n", "");
-    printf("Benchmark Complete\n");
-    printf("Note: Results may vary based on CPU, memory, and system load.\n");
-    printf("For best results, run on an ARMv8 system with NEON support.\n");
-    
-    return 0;
+    for (size_t size = 16 << 10; size <= MAX_SIZE; size *= 16)
+        for (int i = 0; i < 3; i++)
+            printf("%-12s %5zu KB   NEON %6.2f GB/s   C %6.2f GB/s\n", rows[i].name, size >> 10,
+                   gigabytes_per_second(rows[i].neon, size), gigabytes_per_second(rows[i].c, size));
 }
