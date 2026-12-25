@@ -34,7 +34,7 @@ The count in `src/utf8_ops.S` is simpler. Every character in UTF-8 has exactly o
 
 The first version crashed on `"fifteen letters"`. The 16-byte loop asked whether 15 more bytes would fit where it needed 16, so with exactly 15 left it did a whole block anyway and ended up one byte past the end. The loop after it only stops when it lands exactly on the end, so it kept changing letters in whatever came next until it reached memory it couldn't touch. My 11 tests passed the whole time, because none of them left 15 bytes over.
 
-`make test` now runs every length from 0 to 300 at every alignment from 0 to 63. The strings end in the last 64 bytes before a page that isn't mapped, so running past the end crashes the test, and every answer is compared with libc's `toupper` or `tolower`. Change the `#16` under `.Lupper_aligned` in `src/case_ops.S` back to `#15` and it prints `neon_to_upper crashed on 15 bytes at alignment 0`.
+`make test` now runs every length from 0 to 300 at every alignment from 0 to 63. The strings end in the last 64 bytes before a page that isn't mapped, so running past the end crashes the test, and the converted text has to match libc's `toupper` or `tolower`. Change the `#16` under `.Lupper_aligned` in `src/case_ops.S` back to `#15` and it prints `neon_to_upper crashed on 15 bytes at alignment 0`.
 
 ## What it doesn't do
 
