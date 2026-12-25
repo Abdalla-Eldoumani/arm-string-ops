@@ -42,7 +42,7 @@ neon_to_upper:
     bne     .Lupper_head
 
 .Lupper_aligned:  // Process 16-byte aligned chunks with NEON
-    add     x4, x0, #15
+    add     x4, x0, #16
     cmp     x4, x3
     bgt     .Lupper_tail        // Jump to tail processing
     
@@ -60,7 +60,7 @@ neon_to_upper:
     
     st1     {v0.16b}, [x0]      // Store result
     add     x0, x0, #16
-    add     x4, x0, #15
+    add     x4, x0, #16
     cmp     x4, x3
     ble     .Lupper_loop
 
@@ -122,7 +122,7 @@ neon_to_lower:
     bne     .Llower_head
 
 .Llower_aligned:  // Process 16-byte aligned chunks with NEON
-    add     x4, x0, #15
+    add     x4, x0, #16
     cmp     x4, x3
     bgt     .Llower_tail        // Jump to tail processing
     
@@ -140,7 +140,7 @@ neon_to_lower:
     
     st1     {v0.16b}, [x0]      // Store result
     add     x0, x0, #16
-    add     x4, x0, #15
+    add     x4, x0, #16
     cmp     x4, x3
     ble     .Llower_loop
 
