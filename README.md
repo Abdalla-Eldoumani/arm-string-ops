@@ -14,26 +14,15 @@ size_t neon_utf8_count_chars(const char *str, size_t len);   /* "café €" is 6
 
 ## Run it
 
-A Raspberry Pi 4 or 5 with a 64-bit system, or any other 64-bit ARM Linux machine, only needs `make` and `gcc`. A PC with Ubuntu also needs a cross compiler and an emulator. On Windows, do it inside WSL.
-
 ```bash
 sudo apt install make gcc-aarch64-linux-gnu qemu-user
-```
-
-The Makefile looks at which kind of machine it's on, so the rest is the same on both.
-
-```bash
 git clone https://github.com/Abdalla-Eldoumani/arm-string-ops
 cd arm-string-ops
 make demo
 make test
 ```
 
-Plain `make` builds `build/libarm_string_ops.a` and `build/libarm_string_ops.so`. Your own program then links like this:
-
-```bash
-gcc -Iinclude myapp.c build/libarm_string_ops.a -o myapp
-```
+That's for a PC with Ubuntu, or Ubuntu inside WSL, where everything runs in `qemu-aarch64`. A 64-bit ARM machine, such as a Raspberry Pi with a 64-bit system, only needs `make` and `gcc` and runs it directly. Plain `make` builds `build/libarm_string_ops.a` for your own program, and the header is in `include`.
 
 ## How it works
 
