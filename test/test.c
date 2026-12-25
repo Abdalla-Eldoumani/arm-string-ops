@@ -57,7 +57,7 @@ static void check_case(const char *function, void (*convert)(char *, size_t), in
 }
 
 static void check_count(void) {
-    static const char *chars[] = {"A", "\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80"};
+    static const char *chars[] = {"A", "\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80", "\xc2\xbf"};
     name = "neon_utf8_count_chars";
     strings = 0;
     for (align = 0; align < ALIGNMENTS; align++)
@@ -66,7 +66,7 @@ static void check_count(void) {
             size_t put = 0;
             memset(window, 'x', WINDOW);
             for (size_t i = 0; i < len; put++) {
-                const char *c = chars[(rand() >> 8) % 4];
+                const char *c = chars[(rand() >> 8) % 5];
                 if (strlen(c) > len - i)
                     c = "A";
                 memcpy(str + i, c, strlen(c));
